@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
+  <title>تجربة بث الكاميرا المباشر (موبايل ↔ موبايل)</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <style>
+    * { font-family: "Cairo", "Tajawal", system-ui, -apple-system, sans-serif; }
+    video { background: #0f172a; object-fit: cover; }
+  </style>
+</head>
+<body class="bg-slate-100 text-slate-800 min-h-screen p-4">
+
+  <div class="max-w-lg mx-auto">
+    <!-- الهيدر -->
+    <div class="bg-gradient-to-l from-[#0d2b45] to-[#163d5f] text-white rounded-2xl p-5 shadow-md border-b-4 border-[#e68a00] mb-4 text-center">
+      <h1 class="text-xl font-extrabold">📹 تجربة البث المباشر بين جهازين</h1>
+      <p class="text-xs text-blue-100 mt-1">WebRTC (Peer-to-Peer) — مجاني ومباشر بدون سيرفر حفظ</p>
+    </div>
+
+    <!-- رسالة الحالة -->
+    <div id="statusBox" class="bg-white border border-slate-200 rounded-xl p-3 mb-4 text-sm font-bold text-center text-slate-600 shadow-sm">
+      اختر وضع التشغيل لهذا الجهاز:
+    </div>
+
+    <!-- أزرار الاختيار -->
+    <div class="grid grid-cols-2 gap-3 mb-4">
+      <button id="btnSenderMode" class="bg-[#0d2b45] hover:bg-[#163d5f] text-white font-extrabold py-3 px-4 rounded-xl shadow transition">
+        📤 جهاز الكاميرا (مُرسل)
+      </button>
+      <button id="btnViewerMode" class="bg-[#e68a00] hover:bg-[#cc7a00] text-white font-extrabold py-3 px-4 rounded-xl shadow transition">
+        📥 جهاز المشاهدة (مُستقبل)
+      </button>
+    </div>
+
+    <!-- قسم المرسل -->
+    <div id="senderPanel" class="hidden bg-white border border-slate-200 rounded-2xl p-4 shadow-sm mb-4">
+      <h2 class="font-extrabold text-[#0d2b45] mb-2">1️⃣ وضع المرسل (افتحه على جهاز الكاميرا)</h2>
+      <p class="text-xs text-slate-500 mb-3">اضغط <strong>تشغيل الكاميرا</strong> وسيبدأ البث تلقائياً بدون الحاجة لأي كود.</p>
+
+      <div class="flex gap-2 mb-3">
+        <button id="btnStartCam" class="flex-1 bg-green-600 hover:bg-green-700 text-white font-bold py-2 rounded-xl text-sm">
+          ▶️ تشغيل الكاميرا
+        </button>
+        <button id="btnSwitchCam" class="bg-slate-200 hover:bg-slate-300 text-slate-800 font-bold py-2 px-3 rounded-xl text-sm">
+          🔄 تبديل الكاميرا
+        </button>
+      </div>
+
+      <video id="localVideo" autoplay playsinline muted class="w-full h-72 rounded-xl border border-slate-300"></video>
+    </div>
+
+    <!-- قسم المستقبل -->
+    <div id="viewerPanel" class="hidden bg-white border border-slate-200 rounded-2xl p-4 shadow-sm mb-4">
+      <h2 class="font-extrabold text-[#0d2b45] mb-2">2️⃣ وضع المشاهدة (افتحه على الموبايل الثاني)</h2>
+      <p class="text-xs text-slate-500 mb-3">اضغط <strong>مشاهدة البث</strong> للاتصال مباشرة بجهاز الكاميرا بدون أي كود.</p>
+
+      <button id="btnConnect" class="w-full bg-green-600 hover:bg-green-700 text-white font-bold px-4 py-2.5 rounded-xl text-sm mb-3">
+        👁️ مشاهدة البث المباشر
+      </button>
+
+      <video id="remoteVideo" autoplay playsinline controls class="w-full h-72 rounded-xl border border-slate-300"></video>
+    </div>
+
+    <!-- ملاحظة مهمة -->
+    <div class="bg-amber-50 border border-amber-200 text-amber-900 rounded-xl p-3 text-xs leading-relaxed">
+      <strong>ملاحظات مهمة للتجربة:</strong>
+      <ul class="list-disc mr-4 mt-1 space-y-1">
+        <li>يجب فتح الملف عبر رابط <strong>HTTPS</strong> (مثل GitHub Pages أو Netlify) حتى يوافق المتصفح على إذن الكاميرا.</li>
+        <li>في جهاز المرسل، ستبقى الكاميرا تعمل طالما الصفحة مفتوحة والشاشة شغّالة.</li>
+      </ul>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      "use strict";
+
+      const FIXED_ROOM_ID = "fb-live-cam-shorouk";
+      let peer = null;
+      let localStream = null;
+      let currentFacing = "environment"; // الكاميرا الخلفية افتراضياً
+
+      const statusBox = document.getElementById("statusBox");
+      const senderPanel = document.getElementById("senderPanel");
+      const viewerPanel = document.getElementById("viewerPanel");
+      const localVideo = document.getElementById("localVideo");
+      const remoteVideo = document.getElementById("remoteVideo");
+
+      function setStatus(msg, isError = false) {
+        statusBox.textContent = msg;
+        statusBox.className = isError
+          ? "bg-red-50 border border-red-200 rounded-xl p-3 mb-4 text-sm font-bold text-center text-red-700 shadow-sm"
+          : "bg-white border border-slate-200 rounded-xl p-3 mb-4 text-sm font-bold text-center text-[#0d2b45] shadow-sm";
+      }
+
+      function initPeer() {
+        if (peer) {
+          try { peer.destroy(); } catch (_) {}
+        }
+        peer = new Peer(FIXED_ROOM_ID, {
+          config: {
+            iceServers: [
+              { urls: "stun:stun.l.google.com:19302" },
+              { urls: "stun:stun1.l.google.com:19302" }
+            ]
+          }
+        });
+
+        peer.on("open", () => {
+          setStatus("🟢 الكاميرا جاهزة وتبث الآن! افتح (جهاز المشاهدة) على الموبايل الثاني.");
+        });
+
+        peer.on("call", (call) => {
+          call.answer(localStream);
+          setStatus("🟢 تم اتصال جهاز المشاهدة — البث شغّال الآن!");
+        });
+
+        peer.on("error", (err) => {
+          if (err.type === "unavailable-id") {
+            setStatus("يوجد جهاز كاميرا آخر مفتوح حالياً — أغلقه من الموبايل الأول ثم أعد المحاولة.", true);
+          } else {
+            setStatus("خطأ في الاتصال: " + (err.type || err.message), true);
+          }
+        });
+      }
+
+      async function startCamera() {
+        try {
+          if (localStream) {
+            localStream.getTracks().forEach(t => t.stop());
+          }
+          localStream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: currentFacing },
+            audio: true
+          });
+          localVideo.srcObject = localStream;
+          setStatus("تم تشغيل الكاميرا! جاري فتح قناة البث...");
+          if (!peer) initPeer();
+        } catch (err) {
+          setStatus("تعذر فتح الكاميرا (تأكد من HTTPS ومنح الإذن): " + err.message, true);
+        }
+      }
+
+      // اختيار وضع المرسل
+      document.getElementById("btnSenderMode").addEventListener("click", () => {
+        senderPanel.classList.remove("hidden");
+        viewerPanel.classList.add("hidden");
+        setStatus("اضغط (تشغيل الكاميرا) للبدء.");
+      });
+
+      // اختيار وضع المستقبل
+      document.getElementById("btnViewerMode").addEventListener("click", () => {
+        viewerPanel.classList.remove("hidden");
+        senderPanel.classList.add("hidden");
+        if (!peer) {
+          peer = new Peer({
+            config: {
+              iceServers: [
+                { urls: "stun:stun.l.google.com:19302" },
+                { urls: "stun:stun1.l.google.com:19302" }
+              ]
+            }
+          });
+          peer.on("open", () => setStatus("اضغط (مشاهدة البث المباشر) للاتصال."));
+          peer.on("error", (err) => {
+            if (err.type === "peer-unavailable") {
+              setStatus("جهاز الكاميرا غير متصل حالياً — شغّل الكاميرا من الموبايل الأول أولاً.", true);
+            } else {
+              setStatus("خطأ: " + (err.type || err.message), true);
+            }
+          });
+        }
+      });
+
+      // تشغيل الكاميرا
+      document.getElementById("btnStartCam").addEventListener("click", startCamera);
+
+      // تبديل الكاميرا الأمامية/الخلفية
+      document.getElementById("btnSwitchCam").addEventListener("click", () => {
+        currentFacing = currentFacing === "environment" ? "user" : "environment";
+        startCamera();
+      });
+
+      // الاتصال بالمرسل لمشاهدة البث بدون كود
+      document.getElementById("btnConnect").addEventListener("click", () => {
+        if (!peer) {
+          setStatus("جاري تجهيز الاتصال، حاول مرة أخرى بعد لحظة.", true);
+          return;
+        }
+        setStatus("جاري الاتصال بجهاز الكاميرا...");
+
+        const emptyCanvas = document.createElement("canvas");
+        emptyCanvas.width = 16;
+        emptyCanvas.height = 16;
+        const dummyStream = emptyCanvas.captureStream(1);
+
+        const call = peer.call(FIXED_ROOM_ID, dummyStream, {
+          sdpTransform: (sdp) => sdp
+        });
+
+        if (!call) {
+          setStatus("تعذر بدء الاتصال — تأكد من أن جهاز الكاميرا مفتوح وشغّال.", true);
+          return;
+        }
+
+        call.on("stream", (remoteStream) => {
+          remoteVideo.srcObject = remoteStream;
+          remoteVideo.muted = false;
+          remoteVideo.play().catch(() => {
+            remoteVideo.muted = true;
+            remoteVideo.play().catch(() => {});
+          });
+          setStatus("🟢 البث المباشر شغّال الآن!");
+        });
+
+        call.on("close", () => {
+          setStatus("انقطع البث من جهاز الكاميرا.", true);
+        });
+
+        call.on("error", (err) => {
+          setStatus("تعذر استقبال البث: " + (err.message || err.type), true);
+        });
+      });
+    })();
+  </script>
+</body>
+</html>
